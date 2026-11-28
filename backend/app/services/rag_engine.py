@@ -3,6 +3,7 @@ import json
 import logging
 import random
 from collections.abc import AsyncGenerator
+from contextlib import nullcontext
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -12,7 +13,12 @@ from google.genai import types
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import settings, telemetry
+
+try:
+    from apphealthtele_sdk import trace_llm_call
+except ImportError:
+    trace_llm_call = None  # type: ignore[assignment]
 from app.core.database import AsyncSessionLocal
 from app.models.candidate import Candidate
 from app.models.chunk import ResumeChunk
@@ -250,19 +256,27 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
             yield f"data: {json.dumps({'type': 'model', 'model': model_name})}\n\n"
             generation_config = self._generation_config_for_model(model_name, temperature)
             try:
-                stream = await self.client.aio.models.generate_content_stream(
-                    model=model_name,
-                    contents=prompt,
-                    config=generation_config,
+                span_ctx = (
+                    trace_llm_call(telemetry, provider="gemini", model=model_name)
+                    if trace_llm_call is not None and telemetry is not None
+                    else nullcontext()
                 )
-                async for chunk in stream:
-                    token_text = chunk.text
-                    if token_text:
-                        accumulated_tokens.append(token_text)
-                        event = {"type": "token", "content": token_text}
-                        yield f"data: {json.dumps(event)}\n\n"
-                if not accumulated_tokens:
-                    raise ValueError(f"Empty stream returned from {model_name}")
+                with span_ctx as span:
+                    stream = await self.client.aio.models.generate_content_stream(
+                        model=model_name,
+                        contents=prompt,
+                        config=generation_config,
+                    )
+                    async for chunk in stream:
+                        if span is not None and getattr(chunk, "usage_metadata", None) is not None:
+                            span.record_response(chunk)
+                        token_text = chunk.text
+                        if token_text:
+                            accumulated_tokens.append(token_text)
+                            event = {"type": "token", "content": token_text}
+                            yield f"data: {json.dumps(event)}\n\n"
+                    if not accumulated_tokens:
+                        raise ValueError(f"Empty stream returned from {model_name}")
                 stream_succeeded = True
                 break
             except Exception as e:
@@ -297,11 +311,19 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
                 generation_config = self._generation_config_for_model(model_name, temperature)
                 try:
                     logger.info(f"Trying non-streaming generate_content fallback on {model_name}...")
-                    response = await self.client.aio.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=generation_config,
+                    span_ctx = (
+                        trace_llm_call(telemetry, provider="gemini", model=model_name)
+                        if trace_llm_call is not None and telemetry is not None
+                        else nullcontext()
                     )
+                    with span_ctx as span:
+                        response = await self.client.aio.models.generate_content(
+                            model=model_name,
+                            contents=prompt,
+                            config=generation_config,
+                        )
+                        if span is not None:
+                            span.record_response(response)
                     text = (response.text or "").strip()
                     if not text:
                         raise ValueError(f"Empty response from {model_name}")

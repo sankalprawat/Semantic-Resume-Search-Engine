@@ -3,6 +3,11 @@ from pathlib import Path
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+try:
+    from apphealthtele_sdk import TelemetryClient
+except ImportError:
+    TelemetryClient = None  # type: ignore[assignment,misc]
+
 
 class Settings(BaseSettings):
     """
@@ -63,6 +68,10 @@ class Settings(BaseSettings):
     CHUNK_SIMILARITY_THRESHOLD: float = 0.35
     MAX_CHUNKS_PER_CANDIDATE: int = 3
 
+    # AppHealthTele Observability
+    APPHEALTHTELE_API_KEY: str = ""
+    APPHEALTHTELE_ENDPOINT: str = "http://localhost:8100"
+
     model_config = SettingsConfigDict(
         env_file=["backend/.env", ".env"],
         env_file_encoding="utf-8",
@@ -71,3 +80,14 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+telemetry = (
+    TelemetryClient(
+        api_key=settings.APPHEALTHTELE_API_KEY,
+        endpoint=settings.APPHEALTHTELE_ENDPOINT,
+        auto_start=bool(settings.APPHEALTHTELE_API_KEY),
+        transport=(lambda _payload: None) if not settings.APPHEALTHTELE_API_KEY else None,
+    )
+    if TelemetryClient is not None
+    else None
+)

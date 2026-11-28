@@ -5,7 +5,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.api import api_router
-from app.core.config import settings
+from app.core.config import settings, telemetry
+
+try:
+    from apphealthtele_sdk import AppHealthMiddleware
+except ImportError:
+    AppHealthMiddleware = None  # type: ignore[assignment,misc]
 
 
 @asynccontextmanager
@@ -15,7 +20,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Initializes local storage directories and pre-warms connections.
     """
     settings.STORAGE_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
-    yield
+    try:
+        yield
+    finally:
+        if telemetry is not None:
+            telemetry.shutdown()
 
 
 app = FastAPI(
@@ -38,6 +47,9 @@ if settings.CORS_ORIGINS:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+if AppHealthMiddleware is not None and telemetry is not None:
+    app.add_middleware(AppHealthMiddleware, client=telemetry)
 
 # Mount versioned API routes and root aliases
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
