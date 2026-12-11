@@ -6,7 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class TalentPoolBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=255, description="Title of hiring requisition")
-    description: str | None = Field(None, description="Detailed description of hiring requirements")
+    description: str | None = Field(
+        None, max_length=4000, description="Detailed description of hiring requirements"
+    )
 
 
 class TalentPoolCreate(TalentPoolBase):

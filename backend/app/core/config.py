@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "SemanticPin"
     API_V1_PREFIX: str = "/api/v1"
     ENVIRONMENT: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
     SQL_ECHO: bool = False
 
     # Database Configuration (PostgreSQL 16 + pgvector)
@@ -51,6 +51,7 @@ class Settings(BaseSettings):
 
     # Security & CORS
     CORS_ORIGINS: list[str] | str = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    CORS_ORIGIN_REGEX: str | None = None
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

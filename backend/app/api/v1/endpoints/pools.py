@@ -1,8 +1,11 @@
+import asyncio
+import shutil
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.schemas.pool import TalentPoolCreate, TalentPoolResponse
 from app.schemas.resume import CandidateListItem
@@ -106,3 +109,8 @@ async def delete_talent_pool(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Talent pool with id {pool_id} not found",
         )
+
+    storage_root = settings.STORAGE_LOCAL_DIR.resolve()
+    pool_dir = (storage_root / str(pool_id)).resolve()
+    if pool_dir.is_relative_to(storage_root) and pool_dir != storage_root:
+        await asyncio.to_thread(shutil.rmtree, pool_dir, True)

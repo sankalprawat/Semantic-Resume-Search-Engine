@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class SearchQueryRequest(BaseModel):
-    query: str = Field(..., min_length=2, description="Natural language search prompt")
+    query: str = Field(..., min_length=2, max_length=2000, description="Natural language search prompt")
     top_k: int = Field(15, ge=1, le=50, description="Maximum total chunks to retrieve")
     min_similarity: float = Field(
         0.20, ge=0.0, le=1.0, description="Minimum cosine similarity cutoff"

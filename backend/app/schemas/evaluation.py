@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class EvaluationRequest(BaseModel):
-    query: str = Field(..., min_length=2, description="Natural language hiring requirement prompt")
+    query: str = Field(..., min_length=2, max_length=2000, description="Natural language hiring requirement prompt")
     top_k: int = Field(
         15, ge=1, le=50, description="Maximum total chunks to retrieve across candidates"
     )

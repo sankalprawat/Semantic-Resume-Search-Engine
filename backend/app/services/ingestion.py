@@ -46,6 +46,7 @@ class DocumentIngestionService:
     """
 
     MIN_TEXT_CHARS_THRESHOLD: int = 50
+    MAX_PAGES: int = 25
 
     def extract_from_bytes(
         self,
@@ -76,6 +77,9 @@ class DocumentIngestionService:
         full_text_parts: list[str] = []
         total_chars = 0
         has_images = False
+
+        if len(doc) > self.MAX_PAGES:
+            raise ValueError(f"PDF exceeds maximum allowed page count ({self.MAX_PAGES})")
 
         for page_index in range(len(doc)):
             page = doc[page_index]

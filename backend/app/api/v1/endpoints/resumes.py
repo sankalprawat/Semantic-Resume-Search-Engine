@@ -1,7 +1,8 @@
 import asyncio
 import logging
+import re
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import aiofiles
 from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _READ_CHUNK_BYTES = 1024 * 1024  # 1 MiB
+_MAX_FILES_PER_BATCH = 15
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._ -]")
 
 
 def extract_candidate_name(raw_text: str, filename: str) -> str:
@@ -56,10 +59,25 @@ def _parse_and_chunk_pdf(
     return extracted_doc, candidate_name, chunks
 
 
-def _resolve_existing_file(possible_paths: list[Path]) -> Path | None:
+def _sanitize_filename(raw_filename: str | None) -> str:
+    """Normalizes cross-platform separators and strips characters unsafe in paths or headers."""
+    if not raw_filename:
+        return ""
+    normalized = raw_filename.replace("\\", "/")
+    basename = Path(normalized).name
+    cleaned = _SAFE_FILENAME_RE.sub("_", basename).strip(" .")
+    return cleaned[:200]
+
+
+def _resolve_existing_file(possible_paths: list[Path], allowed_root: Path) -> Path | None:
+    root_resolved = allowed_root.resolve()
     for p in possible_paths:
-        if p.exists() and p.is_file():
-            return p
+        try:
+            resolved = p.resolve(strict=True)
+        except OSError:
+            continue
+        if resolved.is_file() and resolved.is_relative_to(root_resolved):
+            return resolved
     return None
 
 
@@ -105,6 +123,12 @@ async def upload_resumes(
     Offloads CPU-bound PDF parsing/chunking and disk writes from the event loop,
     uses batched embeddings, and opens short-lived DB sessions only for SQL steps.
     """
+    if len(files) > _MAX_FILES_PER_BATCH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Maximum {_MAX_FILES_PER_BATCH} resumes may be uploaded per batch",
+        )
+
     async with AsyncSessionLocal() as db:
         exists = await vector_store.pool_exists(session=db, pool_id=pool_id)
     if not exists:
@@ -120,7 +144,7 @@ async def upload_resumes(
     uploaded_results: list[ResumeUploadResponse] = []
 
     for file in files:
-        safe_filename = Path(file.filename).name if file.filename else ""
+        safe_filename = _sanitize_filename(file.filename)
         if not safe_filename or not safe_filename.lower().endswith(".pdf"):
             logger.warning(f"Skipping non-PDF file: {file.filename}")
             continue
@@ -130,16 +154,28 @@ async def upload_resumes(
             logger.warning(f"Skipping empty PDF file: {safe_filename}")
             continue
 
-        file_path = pool_storage / safe_filename
+        if not content.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File '{safe_filename}' is not a valid PDF document",
+            )
+
+        # 1 & 2. Validate & parse PDF before writing anything to disk
+        try:
+            extracted_doc, candidate_name, chunks = await asyncio.to_thread(
+                _parse_and_chunk_pdf,
+                content,
+                safe_filename,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to parse PDF '{safe_filename}': {exc}",
+            ) from exc
+
+        file_path = pool_storage / f"{uuid4().hex}.pdf"
         async with aiofiles.open(file_path, "wb") as f:
             await f.write(content)
-
-        # 1 & 2. PyMuPDF Ingestion + Sliding-Window Chunking (offloaded to worker thread)
-        extracted_doc, candidate_name, chunks = await asyncio.to_thread(
-            _parse_and_chunk_pdf,
-            content,
-            safe_filename,
-        )
 
         # 3. Batched Gemini Embeddings Generation (no DB connection held)
         chunk_texts = [c.text_content for c in chunks]
@@ -194,23 +230,24 @@ async def get_candidate_resume_file(
         )
 
     clean_path_str = resume.file_path.replace("\\", "/")
-    filename = Path(clean_path_str).name
+    filename = _sanitize_filename(clean_path_str)
+    storage_root = settings.STORAGE_LOCAL_DIR.resolve()
 
     possible_paths = [
         Path(clean_path_str),
-        Path("backend") / clean_path_str,
-        Path("..") / clean_path_str,
-        settings.STORAGE_LOCAL_DIR / filename,
-        Path("backend/storage/resumes/0310dece-8d3a-4504-802e-f39f03895052") / filename,
-        Path("storage/resumes/0310dece-8d3a-4504-802e-f39f03895052") / filename,
+        storage_root / filename,
+        storage_root / "0310dece-8d3a-4504-802e-f39f03895052" / filename,
     ]
 
-    found_path = await asyncio.to_thread(_resolve_existing_file, possible_paths)
+    found_path = await asyncio.to_thread(_resolve_existing_file, possible_paths, storage_root)
+    safe_disp_name = _sanitize_filename(resume.filename) or "resume.pdf"
+
     if found_path is not None:
         return FileResponse(
             path=str(found_path),
-            filename=resume.filename,
+            filename=safe_disp_name,
             media_type="application/pdf",
+            headers={"X-Content-Type-Options": "nosniff"},
         )
 
     # Ephemeral cloud fallback: Reconstruct PDF document on the fly off the event loop
@@ -221,7 +258,8 @@ async def get_candidate_resume_file(
                 content=pdf_bytes,
                 media_type="application/pdf",
                 headers={
-                    "Content-Disposition": f'inline; filename="{resume.filename}"'
+                    "Content-Disposition": f'inline; filename="{safe_disp_name}"',
+                    "X-Content-Type-Options": "nosniff",
                 },
             )
         except Exception as e:

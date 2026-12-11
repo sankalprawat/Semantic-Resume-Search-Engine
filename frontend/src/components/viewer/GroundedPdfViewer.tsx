@@ -103,13 +103,16 @@ export function GroundedPdfViewer() {
       try {
         if (!pdfjsModuleRef.current) {
           const pdfjs = await import("pdfjs-dist");
-          pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
+          pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
           pdfjsModuleRef.current = pdfjs;
         }
         if (isCancelled) return;
 
         const pdfUrl = getCandidateResumeUrl(activeCandidate.id);
-        loadingTask = pdfjsModuleRef.current.getDocument(pdfUrl);
+        loadingTask = pdfjsModuleRef.current.getDocument({
+          url: pdfUrl,
+          isEvalSupported: false,
+        });
         const doc = await loadingTask.promise;
 
         if (isCancelled) return;

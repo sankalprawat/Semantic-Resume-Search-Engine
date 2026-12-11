@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import pymupdf
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -10,6 +12,7 @@ from app.services.ingestion import ingestion_service
 from app.services.vector_store import vector_store
 
 logger = logging.getLogger(__name__)
+_seed_lock = asyncio.Lock()
 
 SAMPLE_POOL_TITLE = "Distributed Systems Infrastructure (Sample)"
 SAMPLE_POOL_DESC = "Pre-indexed sample candidates for comparative technical evaluation across streaming, distributed databases, and high-availability platform reliability."
@@ -113,62 +116,67 @@ async def seed_or_get_sample_pool(session: AsyncSession) -> TalentPoolResponse:
     Idempotently retrieve or generate the 'Distributed Systems Infrastructure (Sample)' pool
     with 3 pre-indexed, fully embedded candidate resumes.
     """
-    # 1. Check if the sample pool already exists
-    pools = await vector_store.list_pools(session=session)
-    for p in pools:
-        if p["title"] == SAMPLE_POOL_TITLE and p["candidate_count"] >= 3:
-            logger.info(f"Sample pool already exists with id {p['id']}. Returning cached pool.")
-            return TalentPoolResponse(**p)
+    async with _seed_lock:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+            {"lock_key": "semanticpin_sample_pool_seed"},
+        )
+        # 1. Check if the sample pool already exists
+        pools = await vector_store.list_pools(session=session)
+        for p in pools:
+            if p["title"] == SAMPLE_POOL_TITLE and p["candidate_count"] >= 3:
+                logger.info(f"Sample pool already exists with id {p['id']}. Returning cached pool.")
+                return TalentPoolResponse(**p)
 
-    # 2. Create the new sample pool
-    logger.info("Creating fresh sample talent pool...")
-    pool = await vector_store.create_pool(
-        session=session,
-        title=SAMPLE_POOL_TITLE,
-        description=SAMPLE_POOL_DESC,
-    )
-
-    pool_storage = settings.STORAGE_LOCAL_DIR / str(pool.id)
-    pool_storage.mkdir(parents=True, exist_ok=True)
-
-    # 3. Generate, chunk, embed, and store each candidate
-    for cand in SAMPLE_CANDIDATES:
-        pdf_bytes = _create_sample_pdf_bytes(cand["text"])
-        file_path = pool_storage / cand["filename"]
-        with open(file_path, "wb") as f:
-            f.write(pdf_bytes)
-
-        # PyMuPDF ingestion & extraction
-        extracted_doc = ingestion_service.extract_from_bytes(pdf_bytes, filename=cand["filename"])
-
-        # Sliding-window chunking
-        chunks = chunker.chunk_document(extracted_doc)
-
-        # Gemini 768-dim embeddings
-        chunk_texts = [c.text_content for c in chunks]
-        embeddings = await embedding_service.embed_texts_batch(chunk_texts)
-
-        # Vector store persistence
-        await vector_store.save_candidate_and_resume(
+        # 2. Create the new sample pool
+        logger.info("Creating fresh sample talent pool...")
+        pool = await vector_store.create_pool(
             session=session,
-            pool_id=pool.id,
-            candidate_name=cand["name"],
-            filename=cand["filename"],
-            file_path=file_path.as_posix(),
-            file_size_bytes=len(pdf_bytes),
-            page_count=extracted_doc.page_count,
-            raw_text=extracted_doc.raw_text,
-            is_scanned=False,
-            chunks=chunks,
-            embeddings=embeddings,
+            title=SAMPLE_POOL_TITLE,
+            description=SAMPLE_POOL_DESC,
         )
 
-    # 4. Return the populated sample pool
-    return TalentPoolResponse(
-        id=pool.id,
-        title=pool.title,
-        description=pool.description,
-        candidate_count=len(SAMPLE_CANDIDATES),
-        created_at=pool.created_at,
-        updated_at=pool.updated_at,
-    )
+        pool_storage = settings.STORAGE_LOCAL_DIR / str(pool.id)
+        pool_storage.mkdir(parents=True, exist_ok=True)
+
+        # 3. Generate, chunk, embed, and store each candidate
+        for cand in SAMPLE_CANDIDATES:
+            pdf_bytes = _create_sample_pdf_bytes(cand["text"])
+            file_path = pool_storage / cand["filename"]
+            with open(file_path, "wb") as f:
+                f.write(pdf_bytes)
+
+            # PyMuPDF ingestion & extraction
+            extracted_doc = ingestion_service.extract_from_bytes(pdf_bytes, filename=cand["filename"])
+
+            # Sliding-window chunking
+            chunks = chunker.chunk_document(extracted_doc)
+
+            # Gemini 768-dim embeddings
+            chunk_texts = [c.text_content for c in chunks]
+            embeddings = await embedding_service.embed_texts_batch(chunk_texts)
+
+            # Vector store persistence
+            await vector_store.save_candidate_and_resume(
+                session=session,
+                pool_id=pool.id,
+                candidate_name=cand["name"],
+                filename=cand["filename"],
+                file_path=file_path.as_posix(),
+                file_size_bytes=len(pdf_bytes),
+                page_count=extracted_doc.page_count,
+                raw_text=extracted_doc.raw_text,
+                is_scanned=False,
+                chunks=chunks,
+                embeddings=embeddings,
+            )
+
+        # 4. Return the populated sample pool
+        return TalentPoolResponse(
+            id=pool.id,
+            title=pool.title,
+            description=pool.description,
+            candidate_count=len(SAMPLE_CANDIDATES),
+            created_at=pool.created_at,
+            updated_at=pool.updated_at,
+        )

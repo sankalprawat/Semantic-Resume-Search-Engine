@@ -144,6 +144,12 @@ export function SynthesisStream() {
       strong: ({ children }: any) => (
         <strong className="font-semibold text-ink-primary dark:text-stone-100">{children}</strong>
       ),
+      img: () => null,
+      a: ({ children }: any) => (
+        <span className="underline decoration-dotted text-ink-secondary dark:text-stone-300">
+          {children}
+        </span>
+      ),
     }),
     []
   );
