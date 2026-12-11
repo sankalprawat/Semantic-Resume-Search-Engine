@@ -5,9 +5,10 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import aiofiles
-from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
 
+from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.schemas.resume import BatchResumeUploadResponse, ResumeUploadResponse
@@ -117,6 +118,7 @@ async def _read_bounded_upload(file: UploadFile, max_bytes: int, filename: str) 
 async def upload_resumes(
     pool_id: UUID,
     files: list[UploadFile] = File(...),
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> BatchResumeUploadResponse:
     """
     Batch upload candidate PDF resumes into a talent pool.
@@ -130,7 +132,11 @@ async def upload_resumes(
         )
 
     async with AsyncSessionLocal() as db:
-        exists = await vector_store.pool_exists(session=db, pool_id=pool_id)
+        exists = await vector_store.pool_exists(
+            session=db,
+            pool_id=pool_id,
+            owner_id=current_user.id,
+        )
     if not exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -219,10 +225,15 @@ async def upload_resumes(
 @router.get("/{candidate_id}/file")
 async def get_candidate_resume_file(
     candidate_id: UUID,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> Response:
     """Streams the raw candidate resume PDF file for client-side rendering."""
     async with AsyncSessionLocal() as db:
-        resume = await vector_store.get_candidate_resume(session=db, candidate_id=candidate_id)
+        resume = await vector_store.get_candidate_resume(
+            session=db,
+            candidate_id=candidate_id,
+            owner_id=current_user.id,
+        )
     if not resume:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -236,7 +247,6 @@ async def get_candidate_resume_file(
     possible_paths = [
         Path(clean_path_str),
         storage_root / filename,
-        storage_root / "0310dece-8d3a-4504-802e-f39f03895052" / filename,
     ]
 
     found_path = await asyncio.to_thread(_resolve_existing_file, possible_paths, storage_root)

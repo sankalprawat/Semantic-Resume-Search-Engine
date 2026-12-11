@@ -23,6 +23,7 @@ from app.core.database import AsyncSessionLocal
 from app.models.candidate import Candidate
 from app.models.chunk import ResumeChunk
 from app.models.evaluation import Evaluation, EvaluationCitation
+from app.models.pool import TalentPool
 from app.schemas.evaluation import CitationDetail, EvaluationListItem, EvaluationResponse
 from app.schemas.search import CandidateSearchResult
 from app.services.citation_verifier import citation_verifier
@@ -188,6 +189,8 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
         session: AsyncSession | None,
         pool_id: UUID,
         query: str,
+        *,
+        owner_id: str,
         top_k: int = 15,
         min_similarity: float = 0.20,
         temperature: float = 0.20,
@@ -207,6 +210,7 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
                     session=session,
                     pool_id=pool_id,
                     query_vector=query_vector,
+                    owner_id=owner_id,
                     top_k=top_k,
                     min_similarity=min_similarity,
                     max_per_candidate=settings.MAX_CHUNKS_PER_CANDIDATE,
@@ -217,6 +221,7 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
                         session=db,
                         pool_id=pool_id,
                         query_vector=query_vector,
+                        owner_id=owner_id,
                         top_k=top_k,
                         min_similarity=min_similarity,
                         max_per_candidate=settings.MAX_CHUNKS_PER_CANDIDATE,
@@ -450,10 +455,16 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
         self,
         session: AsyncSession,
         evaluation_id: UUID,
+        *,
+        owner_id: str,
     ) -> EvaluationResponse | None:
         """Fetches a persisted evaluation with projected citations (no chunk vector hydration)."""
         eval_obj = (
-            await session.execute(select(Evaluation).where(Evaluation.id == evaluation_id))
+            await session.execute(
+                select(Evaluation)
+                .join(TalentPool, Evaluation.pool_id == TalentPool.id)
+                .where(Evaluation.id == evaluation_id, TalentPool.owner_id == owner_id)
+            )
         ).scalar_one_or_none()
         if not eval_obj:
             return None
@@ -514,6 +525,8 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
         self,
         session: AsyncSession,
         pool_id: UUID,
+        *,
+        owner_id: str,
         limit: int = 50,
         offset: int = 0,
     ) -> list[EvaluationListItem]:
@@ -527,7 +540,8 @@ evaluation assessing multiple engineers side-by-side against a specific hiring m
                 func.jsonb_array_length(Evaluation.candidate_ids).label("candidate_count"),
                 Evaluation.created_at,
             )
-            .where(Evaluation.pool_id == pool_id)
+            .join(TalentPool, Evaluation.pool_id == TalentPool.id)
+            .where(Evaluation.pool_id == pool_id, TalentPool.owner_id == owner_id)
             .order_by(Evaluation.created_at.desc())
             .limit(limit)
             .offset(offset)

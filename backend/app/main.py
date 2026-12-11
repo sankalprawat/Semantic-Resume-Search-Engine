@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -6,6 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.api import api_router
 from app.core.config import settings, telemetry
+
+logger = logging.getLogger(__name__)
 
 try:
     from apphealthtele_sdk import AppHealthMiddleware
@@ -20,6 +23,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Initializes local storage directories and pre-warms connections.
     """
     settings.STORAGE_LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    if not settings.SUPABASE_URL.strip() and not settings.SUPABASE_JWT_SECRET.strip():
+        logger.warning(
+            "Neither SUPABASE_URL nor SUPABASE_JWT_SECRET is configured; "
+            "all authenticated API routes will fail closed with 401."
+        )
     try:
         yield
     finally:
@@ -51,9 +59,8 @@ if settings.CORS_ORIGINS:
 if AppHealthMiddleware is not None and telemetry is not None:
     app.add_middleware(AppHealthMiddleware, client=telemetry)
 
-# Mount versioned API routes and root aliases
+# Mount versioned API routes
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
-app.include_router(api_router)
 
 
 @app.get("/health", tags=["Health"])
@@ -63,7 +70,6 @@ async def health_check() -> dict[str, str]:
     return {
         "status": "healthy",
         "service": settings.PROJECT_NAME,
-        "environment": settings.ENVIRONMENT,
         "embedding_model": settings.EMBEDDING_MODEL,
         "completion_model": settings.COMPLETION_MODEL,
     }
@@ -71,8 +77,10 @@ async def health_check() -> dict[str, str]:
 
 @app.get("/", tags=["Root"])
 async def root() -> dict[str, str]:
-    return {
+    payload = {
         "message": "Welcome to the Multi-Candidate Semantic Talent Engine API",
-        "documentation": "/docs",
         "api_v1": settings.API_V1_PREFIX,
     }
+    if settings.DEBUG:
+        payload["documentation"] = "/docs"
+    return payload

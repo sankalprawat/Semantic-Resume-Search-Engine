@@ -60,6 +60,27 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in v.split(",") if origin.strip()]
         return v
 
+    # Supabase Authentication
+    SUPABASE_URL: str = ""
+    SUPABASE_JWT_SECRET: str = ""
+    AUTH_ALLOWED_EMAILS: list[str] | str = []
+
+    @field_validator("SUPABASE_URL", mode="before")
+    @classmethod
+    def normalize_supabase_url(cls, v: str | None) -> str:
+        if isinstance(v, str):
+            return v.strip().rstrip("/")
+        return ""
+
+    @field_validator("AUTH_ALLOWED_EMAILS", mode="before")
+    @classmethod
+    def assemble_allowed_emails(cls, v: str | list[str] | None) -> list[str]:
+        if not v:
+            return []
+        if isinstance(v, str):
+            return [email.strip().lower() for email in v.split(",") if email.strip()]
+        return [email.strip().lower() for email in v if isinstance(email, str) and email.strip()]
+
     # Storage Settings
     STORAGE_LOCAL_DIR: Path = Path("./storage/resumes")
     MAX_UPLOAD_SIZE_MB: int = 25

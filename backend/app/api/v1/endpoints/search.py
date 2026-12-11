@@ -1,7 +1,8 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.core.auth import AuthenticatedUser, get_current_user
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.schemas.search import SearchQueryRequest, SearchResponse
@@ -15,6 +16,7 @@ router = APIRouter()
 async def semantic_search_pool(
     pool_id: UUID,
     request: SearchQueryRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> SearchResponse:
     """
     Execute a natural language semantic query across all candidate resumes in a talent pool.
@@ -25,7 +27,11 @@ async def semantic_search_pool(
     4. Returns ranked candidates with citation coordinate bounding boxes for UI highlights.
     """
     async with AsyncSessionLocal() as db:
-        exists = await vector_store.pool_exists(session=db, pool_id=pool_id)
+        exists = await vector_store.pool_exists(
+            session=db,
+            pool_id=pool_id,
+            owner_id=current_user.id,
+        )
     if not exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -41,6 +47,7 @@ async def semantic_search_pool(
             session=db,
             pool_id=pool_id,
             query_vector=query_vector,
+            owner_id=current_user.id,
             top_k=request.top_k,
             min_similarity=request.min_similarity,
             max_per_candidate=settings.MAX_CHUNKS_PER_CANDIDATE,

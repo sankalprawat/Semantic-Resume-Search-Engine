@@ -111,18 +111,18 @@ def _create_sample_pdf_bytes(text: str) -> bytes:
         return doc.tobytes()
 
 
-async def seed_or_get_sample_pool(session: AsyncSession) -> TalentPoolResponse:
+async def seed_or_get_sample_pool(session: AsyncSession, *, owner_id: str) -> TalentPoolResponse:
     """
     Idempotently retrieve or generate the 'Distributed Systems Infrastructure (Sample)' pool
-    with 3 pre-indexed, fully embedded candidate resumes.
+    for the given owner with 3 pre-indexed, fully embedded candidate resumes.
     """
     async with _seed_lock:
         await session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
-            {"lock_key": "semanticpin_sample_pool_seed"},
+            {"lock_key": f"semanticpin_sample_pool_seed:{owner_id}"},
         )
-        # 1. Check if the sample pool already exists
-        pools = await vector_store.list_pools(session=session)
+        # 1. Check if the sample pool already exists for this owner
+        pools = await vector_store.list_pools(session=session, owner_id=owner_id)
         for p in pools:
             if p["title"] == SAMPLE_POOL_TITLE and p["candidate_count"] >= 3:
                 logger.info(f"Sample pool already exists with id {p['id']}. Returning cached pool.")
@@ -134,6 +134,7 @@ async def seed_or_get_sample_pool(session: AsyncSession) -> TalentPoolResponse:
             session=session,
             title=SAMPLE_POOL_TITLE,
             description=SAMPLE_POOL_DESC,
+            owner_id=owner_id,
         )
 
         pool_storage = settings.STORAGE_LOCAL_DIR / str(pool.id)

@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
 from app.api.v1.endpoints.resumes import _resolve_existing_file, _sanitize_filename
+from app.core.auth import AuthenticatedUser, get_current_user
 from app.main import app
 from app.schemas.evaluation import EvaluationRequest
 from app.schemas.pool import TalentPoolCreate
@@ -50,10 +51,16 @@ async def test_upload_batch_exceeding_15_files_rejected():
         ("files", (f"cv_{i}.pdf", BytesIO(b"%PDF-1.4\ntest"), "application/pdf"))
         for i in range(16)
     ]
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        res = await ac.post(f"/api/v1/resumes/{pool_id}/upload", files=files)
-    assert res.status_code == 400
-    assert "Maximum 15 resumes" in res.json()["detail"]
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        id="test-sec-user", email="sec@example.com"
+    )
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            res = await ac.post(f"/api/v1/resumes/{pool_id}/upload", files=files)
+        assert res.status_code == 400
+        assert "Maximum 15 resumes" in res.json()["detail"]
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_ingestion_rejects_pdf_over_max_pages():

@@ -20,10 +20,12 @@ async def test_live_grounded_rag_stream(test_session: AsyncSession):
     4. Database persistence into evaluations & evaluation_citations.
     """
     # 1. Create a test talent pool
+    owner_id = f"test-owner-{uuid4().hex[:8]}"
     pool = await vector_store.create_pool(
         session=test_session,
         title=f"RAG Synthesis Pool {uuid4().hex[:6]}",
         description="Testing comparative synthesis and citation grounding",
+        owner_id=owner_id,
     )
 
     try:
@@ -99,6 +101,7 @@ async def test_live_grounded_rag_stream(test_session: AsyncSession):
             session=test_session,
             pool_id=pool.id,
             query=query,
+            owner_id=owner_id,
             top_k=5,
             min_similarity=0.20,
             temperature=0.20,
@@ -138,6 +141,7 @@ async def test_live_grounded_rag_stream(test_session: AsyncSession):
         persisted_eval = await rag_orchestrator.get_evaluation(
             session=test_session,
             evaluation_id=uuid4() if not eval_id else uuid4().__class__(eval_id),
+            owner_id=owner_id,
         )
         assert persisted_eval is not None
         assert persisted_eval.query_text == query
@@ -147,4 +151,4 @@ async def test_live_grounded_rag_stream(test_session: AsyncSession):
 
     finally:
         # Cleanup
-        await vector_store.delete_pool(session=test_session, pool_id=pool.id)
+        await vector_store.delete_pool(session=test_session, pool_id=pool.id, owner_id=owner_id)

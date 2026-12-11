@@ -10,6 +10,22 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
+from app.core.database import engine as app_db_engine
+from app.services.embeddings import embedding_service
+from app.services.rag_engine import rag_orchestrator
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="function")
+async def _cleanup_shared_async_clients() -> AsyncGenerator[None, None]:
+    """Dispose singleton DB pool and close Gemini async clients before function loop closes."""
+    yield
+    await app_db_engine.dispose()
+    if embedding_service._client is not None:
+        await embedding_service._client.aio.aclose()
+        embedding_service._client = None
+    if rag_orchestrator._client is not None:
+        await rag_orchestrator._client.aio.aclose()
+        rag_orchestrator._client = None
 
 
 @pytest_asyncio.fixture

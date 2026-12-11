@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePoolData, useSynthesis } from "@/context/EngineContext";
 import { getCandidateResumeUrl } from "@/lib/api";
+import { getAccessToken } from "@/lib/supabase";
 import {
   CheckCircle2,
   ChevronLeft,
@@ -108,10 +109,22 @@ export function GroundedPdfViewer() {
         }
         if (isCancelled) return;
 
+        const token = await getAccessToken();
+        if (!token || isCancelled) {
+          if (!isCancelled) {
+            setLoading(false);
+            setPdfDoc(null);
+          }
+          return;
+        }
+
         const pdfUrl = getCandidateResumeUrl(activeCandidate.id);
         loadingTask = pdfjsModuleRef.current.getDocument({
           url: pdfUrl,
           isEvalSupported: false,
+          httpHeaders: {
+            Authorization: `Bearer ${token}`,
+          },
         });
         const doc = await loadingTask.promise;
 

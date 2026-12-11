@@ -33,8 +33,10 @@ class VectorStoreService:
         session: AsyncSession,
         title: str,
         description: str | None = None,
+        *,
+        owner_id: str,
     ) -> TalentPool:
-        pool = TalentPool(title=title, description=description)
+        pool = TalentPool(owner_id=owner_id, title=title, description=description)
         session.add(pool)
         await session.commit()
         await session.refresh(pool)
@@ -43,6 +45,8 @@ class VectorStoreService:
     async def list_pools(
         self,
         session: AsyncSession,
+        *,
+        owner_id: str,
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
@@ -56,6 +60,7 @@ class VectorStoreService:
                 func.count(Candidate.id).label("candidate_count"),
             )
             .outerjoin(Candidate, TalentPool.id == Candidate.pool_id)
+            .where(TalentPool.owner_id == owner_id)
             .group_by(TalentPool.id)
             .order_by(TalentPool.created_at.desc())
             .limit(limit)
@@ -79,17 +84,29 @@ class VectorStoreService:
         self,
         session: AsyncSession,
         pool_id: UUID,
+        *,
+        owner_id: str,
     ) -> bool:
-        res = await session.execute(select(TalentPool.id).where(TalentPool.id == pool_id))
+        res = await session.execute(
+            select(TalentPool.id).where(
+                TalentPool.id == pool_id,
+                TalentPool.owner_id == owner_id,
+            )
+        )
         return res.scalar_one_or_none() is not None
 
     async def get_pool(
         self,
         session: AsyncSession,
         pool_id: UUID,
+        *,
+        owner_id: str,
         include_candidates: bool = False,
     ) -> TalentPool | None:
-        query = select(TalentPool).where(TalentPool.id == pool_id)
+        query = select(TalentPool).where(
+            TalentPool.id == pool_id,
+            TalentPool.owner_id == owner_id,
+        )
         if include_candidates:
             query = query.options(selectinload(TalentPool.candidates))
         result = await session.execute(query)
@@ -99,6 +116,8 @@ class VectorStoreService:
         self,
         session: AsyncSession,
         pool_id: UUID,
+        *,
+        owner_id: str,
     ) -> dict[str, Any] | None:
         query = (
             select(
@@ -110,7 +129,7 @@ class VectorStoreService:
                 func.count(Candidate.id).label("candidate_count"),
             )
             .outerjoin(Candidate, TalentPool.id == Candidate.pool_id)
-            .where(TalentPool.id == pool_id)
+            .where(TalentPool.id == pool_id, TalentPool.owner_id == owner_id)
             .group_by(TalentPool.id)
         )
         row = (await session.execute(query)).first()
@@ -129,6 +148,8 @@ class VectorStoreService:
         self,
         session: AsyncSession,
         pool_id: UUID,
+        *,
+        owner_id: str,
         limit: int = 200,
         offset: int = 0,
     ) -> list[CandidateListItem]:
@@ -141,7 +162,8 @@ class VectorStoreService:
                 Candidate.email,
                 Candidate.created_at,
             )
-            .where(Candidate.pool_id == pool_id)
+            .join(TalentPool, Candidate.pool_id == TalentPool.id)
+            .where(Candidate.pool_id == pool_id, TalentPool.owner_id == owner_id)
             .order_by(Candidate.created_at.desc())
             .limit(limit)
             .offset(offset)
@@ -221,11 +243,15 @@ class VectorStoreService:
         self,
         session: AsyncSession,
         candidate_id: UUID,
+        *,
+        owner_id: str,
     ) -> Resume | None:
-        """Retrieves the latest resume for a candidate."""
+        """Retrieves the latest resume for a candidate owned by the given tenant."""
         query = (
             select(Resume)
-            .where(Resume.candidate_id == candidate_id)
+            .join(Candidate, Resume.candidate_id == Candidate.id)
+            .join(TalentPool, Candidate.pool_id == TalentPool.id)
+            .where(Resume.candidate_id == candidate_id, TalentPool.owner_id == owner_id)
             .order_by(Resume.created_at.desc())
             .limit(1)
         )
@@ -236,8 +262,16 @@ class VectorStoreService:
         self,
         session: AsyncSession,
         pool_id: UUID,
+        *,
+        owner_id: str,
     ) -> bool:
-        pool = await session.get(TalentPool, pool_id)
+        res = await session.execute(
+            select(TalentPool).where(
+                TalentPool.id == pool_id,
+                TalentPool.owner_id == owner_id,
+            )
+        )
+        pool = res.scalar_one_or_none()
         if not pool:
             return False
         await session.delete(pool)
@@ -310,6 +344,8 @@ class VectorStoreService:
         session: AsyncSession,
         pool_id: UUID,
         query_vector: list[float],
+        *,
+        owner_id: str,
         top_k: int = 15,
         min_similarity: float = 0.20,
         max_per_candidate: int = 3,
@@ -352,6 +388,9 @@ class VectorStoreService:
                 SELECT id, full_name, headline
                 FROM candidates
                 WHERE pool_id = :pool_id
+                  AND pool_id IN (
+                      SELECT id FROM talent_pools WHERE id = :pool_id AND owner_id = :owner_id
+                  )
             ),
             nn AS (
                 SELECT
@@ -386,6 +425,7 @@ class VectorStoreService:
             sql,
             {
                 "pool_id": pool_id,
+                "owner_id": owner_id,
                 "query_vec": query_vector_str,
                 "oversample_limit": oversample_limit,
             },

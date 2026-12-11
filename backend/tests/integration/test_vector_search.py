@@ -19,10 +19,12 @@ async def test_semantic_search_with_diversity_cap(test_session: AsyncSession):
     5. Cleanup via cascading deletes.
     """
     # 1. Create a test talent pool
+    owner_id = f"test-owner-{uuid4().hex[:8]}"
     pool = await vector_store.create_pool(
         session=test_session,
         title=f"Test Sourcing Pool {uuid4().hex[:6]}",
         description="Testing cosine retrieval and candidate diversity",
+        owner_id=owner_id,
     )
 
     try:
@@ -107,6 +109,7 @@ async def test_semantic_search_with_diversity_cap(test_session: AsyncSession):
             session=test_session,
             pool_id=pool.id,
             query_vector=query_vector,
+            owner_id=owner_id,
             top_k=10,
             min_similarity=0.25,
             max_per_candidate=3,
@@ -125,4 +128,4 @@ async def test_semantic_search_with_diversity_cap(test_session: AsyncSession):
 
     finally:
         # Clean up test pool
-        await vector_store.delete_pool(session=test_session, pool_id=pool.id)
+        await vector_store.delete_pool(session=test_session, pool_id=pool.id, owner_id=owner_id)

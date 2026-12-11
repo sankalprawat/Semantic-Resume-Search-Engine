@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import { usePoolData, useWorkspaceUi } from "@/context/EngineContext";
 import { useTheme } from "@/context/ThemeContext";
 import { fetchHealth } from "@/lib/api";
@@ -11,10 +12,12 @@ import { BrandLogo } from "@/components/ui/BrandLogo";
 import {
   FolderPlus,
   Info,
+  LogOut,
   Moon,
   Plus,
   Sparkles,
   Sun,
+  User,
   Users,
 } from "lucide-react";
 
@@ -29,13 +32,28 @@ const DEFAULT_MODEL_INFO: ModelInfo = {
 };
 
 export function Header() {
+  const { user, signOut } = useAuth();
   const { activePool, candidates } = usePoolData();
   const { setIsUploadModalOpen, setIsCreatePoolOpen } = useWorkspaceUi();
   const { theme, toggleTheme } = useTheme();
 
   const [modelInfo, setModelInfo] = useState<ModelInfo>(DEFAULT_MODEL_INFO);
   const [showTooltip, setShowTooltip] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const tooltipContainerRef = useRef<HTMLDivElement>(null);
+
+  const handleSignOut = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
+
+  const userEmail = user?.email ?? "";
+  const userInitial = userEmail ? userEmail.charAt(0).toUpperCase() : "";
 
   useEffect(() => {
     let isMounted = true;
@@ -268,8 +286,18 @@ export function Header() {
           <span className="hidden md:inline">New Pool</span>
         </Button>
 
-        <div className="md:hidden">
+        <div className="md:hidden flex items-center gap-1.5 shrink-0">
           <ThemeToggleButton mobile />
+          <button
+            type="button"
+            onClick={handleSignOut}
+            disabled={isSigningOut}
+            title={userEmail ? `Sign out (${userEmail})` : "Sign out"}
+            aria-label="Sign out"
+            className="rounded-full p-1.5 min-h-[36px] min-w-[36px] text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white bg-[#F7F6F2] dark:bg-[#262422] hover:bg-stone-200/70 dark:hover:bg-stone-700/60 border border-[#E6E4DD] dark:border-[#38342F] transition-all cursor-pointer inline-flex items-center justify-center shrink-0 disabled:opacity-50"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
@@ -278,6 +306,34 @@ export function Header() {
         <IndexedBadge />
         <UploadButton />
         <ThemeToggleButton />
+        {user && (
+          <div className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-0.5 rounded-full bg-[#F7F6F2] dark:bg-[#262422] border border-[#E6E4DD] dark:border-[#38342F]">
+            <span
+              title={userEmail || "Signed in"}
+              className="w-5 h-5 rounded-full bg-stone-900 dark:bg-amber-500 text-amber-400 dark:text-stone-950 text-[10px] font-semibold inline-flex items-center justify-center shrink-0"
+            >
+              {userInitial || <User className="w-3 h-3" />}
+            </span>
+            {userEmail && (
+              <span
+                title={userEmail}
+                className="hidden lg:inline text-[11px] font-medium text-stone-700 dark:text-stone-300 max-w-[140px] truncate"
+              >
+                {userEmail}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleSignOut}
+              disabled={isSigningOut}
+              title="Sign out"
+              aria-label="Sign out"
+              className="rounded-full p-1 text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white hover:bg-stone-200/70 dark:hover:bg-stone-700/60 transition-colors cursor-pointer inline-flex items-center justify-center disabled:opacity-50"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );
